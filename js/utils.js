@@ -1,4 +1,4 @@
-"use strict"
+"use strict";
 
 /* Funciones puras de la tienda (sin base de datos ni DOM).
    Sirven en el navegador y en Node, por eso se pueden probar con "npm test". */
