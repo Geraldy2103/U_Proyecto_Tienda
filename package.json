@@ -4,7 +4,7 @@
   "private": true,
   "description": "Tienda web El Galpón del Costo (HTML + Bootstrap + Supabase)",
   "scripts": {
-    "test": "node --test tests/despliegue/",
+    "test": "node --test --experimental-test-coverage tests/despliegue/ tests/unitarias/ tests/integracion/",
     "start": "node .claude/servidor-local.js"
   },
   "engines": {
