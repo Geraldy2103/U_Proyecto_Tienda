@@ -20,54 +20,11 @@ const IMAGEN_SIN_FOTO = "https://servicios.campus.pe/imagenes/nofoto.jpg"
 const obtenerDatos = (consulta) => {
     return consulta.then(({ data, error }) => {
         if (error) {
-            registrarEvento("error_api", error.message, error.code)   // monitoreo: queda registrado
             throw error
         }
         return data
     })
 }
-
-/* ---------- Monitoreo técnico (Integrante 5) ----------
-   Todo error de la página (JavaScript o de la base de datos) se guarda:
-   1) en este navegador (sessionStorage, últimos 50) y
-   2) en la tabla registro_eventos de Supabase (supabase/06_monitoreo.sql), que solo lee el admin.
-   Si esa tabla todavía no existe, se usa solo el registro local y la página sigue normal. */
-const REGISTRO_LOCAL = "registro-eventos"
-const MAX_EVENTOS_LOCALES = 50
-const MAX_ENVIOS_POR_SESION = 20       // para no llenar la base si algo falla en bucle
-let enviosRegistro = 0
-let tablaEventosDisponible = true
-let paginaActual = "Inicio"
-
-const leerRegistroLocal = () => {
-    try { return JSON.parse(sessionStorage.getItem(REGISTRO_LOCAL)) || [] } catch (error) { return [] }
-}
-
-const registrarEvento = (tipo, mensaje, detalle = "") => {
-    const evento = {
-        fecha: new Date().toISOString(),
-        tipo,
-        mensaje: String(mensaje || "Error sin mensaje").slice(0, 500),
-        detalle: String(detalle || "").slice(0, 500),
-        pagina: paginaActual
-    }
-    try {
-        sessionStorage.setItem(REGISTRO_LOCAL, JSON.stringify([evento, ...leerRegistroLocal()].slice(0, MAX_EVENTOS_LOCALES)))
-    } catch (error) { /* sin almacenamiento: no pasa nada */ }
-
-    if (!tablaEventosDisponible || enviosRegistro >= MAX_ENVIOS_POR_SESION || typeof db === "undefined") return
-    enviosRegistro++
-    // se llama a db directamente (no a obtenerDatos) para no registrar en bucle los errores del propio registro
-    db.from("registro_eventos")
-        .insert({ ...evento, fecha: undefined, navegador: navigator.userAgent.slice(0, 200) })
-        .then(({ error }) => {
-            if (error && (error.code === "PGRST205" || error.code === "42P01")) tablaEventosDisponible = false // falta 06_monitoreo.sql
-        })
-}
-
-window.addEventListener("error", (e) => registrarEvento("error", e.message, `${e.filename || ""}:${e.lineno || ""}`))
-window.addEventListener("unhandledrejection", (e) =>
-    registrarEvento("error", (e.reason && e.reason.message) || String(e.reason), "Promesa sin .catch()"))
 
 /* Convierte un error de la base de datos en un mensaje para el usuario.
    P0001 = mensaje escrito por nosotros en la base (ej. "La sede ya tiene 3 directores...")
@@ -78,8 +35,8 @@ const mensajeDeLaBase = (error, porDefecto) => {
     return porDefecto
 }
 
-/* Formato de moneda: 1234.5 -> "S/ 1,234.50" */
-const soles = (monto) => "S/ " + Number(monto).toLocaleString("es-PE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+/* Formato de moneda: 1234.5 -> "S/ 1,234.50" (la función vive en js/utils.js) */
+const soles = Utils.soles
 
 /* .select() al final de un insert/update/delete devuelve las filas afectadas.
    Si no se afectó ninguna (por ejemplo, el usuario no tiene permiso) lo tratamos como error. */
@@ -97,12 +54,9 @@ const mensajeError = (texto) => `
     </div>`
 
 /* Convierte un texto en algo seguro para meterlo con innerHTML.
-   Si alguien escribe "<script>" como nombre, se verá como texto y no se ejecutará. */
-const escaparHTML = (texto) => {
-    const div = document.createElement("div")
-    div.textContent = texto
-    return div.innerHTML
-}
+   Si alguien escribe "<script>" como nombre, se verá como texto y no se ejecutará.
+   (la función vive en js/utils.js) */
+const escaparHTML = Utils.escaparHTML
 
 /* Lee el carrito guardado en sessionStorage.
    Si no hay nada devuelve [] y si el texto guardado está dañado (JSON inválido)
@@ -122,7 +76,7 @@ const leerCarrito = () => {
 const MINIMO_MAYORISTA = 12
 
 /* Productos del carrito que cumplen la cantidad mayorista */
-const productosMayoristas = () => leerCarrito().filter(item => item.cantidad >= MINIMO_MAYORISTA)
+const productosMayoristas = () => Utils.productosMayoristas(leerCarrito(), MINIMO_MAYORISTA)
 
 /* Guarda el carrito en sessionStorage (o lo borra si quedó vacío)
    y actualiza el número que aparece junto a "Carrito" en el menú. */
@@ -138,7 +92,7 @@ const guardarCarrito = (carrito) => {
 /* Suma las cantidades de todos los productos (2 tés + 1 café = 3) y lo muestra en el menú */
 const actualizarContadorCarrito = () => {
     const contador = document.getElementById("contador-carrito")
-    const unidades = leerCarrito().reduce((suma, item) => suma + item.cantidad, 0)
+    const unidades = Utils.totalUnidades(leerCarrito())
     contador.textContent = unidades
     contador.style.display = unidades > 0 ? "inline-block" : "none" // si está vacío no se muestra
     document.getElementById("btn-carrito-nav").title = unidades > 0 ? `Carrito: ${unidades} unidad(es)` : "Carrito vacío"
@@ -246,7 +200,7 @@ const menuItems = [
         pagina: "pages/panel-asesor.html", codigo: "js/pages/panel-asesor.js", rol: "asesor", grupo: "intranet"},
     {etiqueta: "Indicadores",  texto: "Indicadores del negocio", seccion: "Resumen", icono: "fa-chart-line",
         pagina: "pages/indicadores.html", codigo: "js/pages/indicadores.js", rol: "admin", grupo: "intranet"},
-    {etiqueta: "Monitoreo",    texto: "Monitoreo y alertas", seccion: "Resumen", icono: "fa-bell",
+    {etiqueta: "Monitoreo",    texto: "Alertas del día", seccion: "Resumen", icono: "fa-bell",
         pagina: "pages/monitoreo-admin.html", codigo: "js/pages/monitoreo-admin.js", rol: "admin", grupo: "intranet"},
     {etiqueta: "Pedidos",      texto: "Pedidos de clientes", seccion: "Ventas", icono: "fa-receipt",
         pagina: "pages/pedidos-admin.html", codigo: "js/pages/pedidos-admin.js", rol: "admin", grupo: "intranet",
@@ -266,27 +220,6 @@ const menuItems = [
 
 /* La página de ingreso se abre desde "Mi cuenta" */
 const paginaIngresar = {etiqueta: "Ingresar", pagina: "pages/login.html", codigo: "js/pages/login.js"}
-
-/* ---------- Enlaces profundos (#tienda, #mis-pedidos, ...) ----------
-   La sección abierta queda reflejada en la URL. Así se puede compartir el enlace
-   del catálogo, funciona el botón "atrás" del navegador y cada página se puede
-   medir por separado con herramientas como Lighthouse. */
-
-/* "Mis pedidos" -> "mis-pedidos" */
-const aRuta = (etiqueta) => etiqueta.toLowerCase()
-    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")     /* quita las tildes */
-    .replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "")
-
-/* "mis-pedidos" -> la opción del menú que le corresponde (sin ruta = Inicio) */
-const porRuta = (ruta) => ruta === ""
-    ? menuItems.find(i => i.etiqueta === "Inicio")
-    : [...menuItems, paginaIngresar].find(i => aRuta(i.etiqueta) === ruta)
-
-/* La ruta que viene en la URL, ya limpia: "#/tienda" o "#tienda" -> "tienda" */
-const rutaActual = () => location.hash.replace(/^#\/?/, "")
-
-/* Avisa que el próximo "hashchange" lo provocamos nosotros y no hay que recargar nada */
-let rutaPropia = false
 const mainContent = document.getElementById("main-content")
 const zonaCuenta = document.getElementById("zona-cuenta")
 const menuCategorias = document.getElementById("menu-categorias")
@@ -316,7 +249,6 @@ const cargarPagina = (item) => {
     document.querySelectorAll("[data-etiqueta]").forEach(a => a.classList.toggle("active", a.dataset.etiqueta === item.etiqueta))
     bootstrap.Offcanvas.getOrCreateInstance(menuLateral).hide()   // cierra el panel ☰ si estaba abierto
     window.scrollTo(0, 0)
-    paginaActual = item.etiqueta   // el monitoreo anota en qué sección ocurrió cada error
 
     if (!puedeVer(item)) { // protección extra: aunque alguien llame irAPagina("Directores") sin ser admin
         mainContent.innerHTML = `<section class="padded"><div class="container">
@@ -327,17 +259,6 @@ const cargarPagina = (item) => {
         mostrarNotificacion("Inicia sesión para continuar", "fa-circle-info")
         irAPagina("Ingresar")
         return
-    }
-
-    /* La URL pasa a nombrar la sección abierta, sin recargar la página */
-    const ruta = "#" + aRuta(item.etiqueta)
-    if (location.hash !== ruta) {
-        if (location.hash === "") {
-            history.replaceState(null, "", ruta)   /* primera carga: no ensucia el historial */
-        } else {
-            rutaPropia = true
-            location.hash = ruta
-        }
     }
 
     /*fetch() significa básicamente:"Ve a buscar este recurso."
@@ -362,7 +283,6 @@ const cargarPagina = (item) => {
     })
     .catch(error => { /*si algo falló arriba, mostramos un aviso en lugar de dejar la página en blanco*/
         console.error(error)
-        registrarEvento("error", error.message, item.pagina)
         mainContent.innerHTML = `
         <section class="padded">
             <div class="container">
@@ -521,7 +441,7 @@ const actualizarResumenCuenta = () => {
     const contadorPedidos = document.getElementById("contador-pedidos-cuenta")
     const contadorCarrito = document.getElementById("contador-carrito-cuenta")
     if (!contadorPedidos || usuarioActual === null) return
-    const unidades = leerCarrito().reduce((t, i) => t + i.cantidad, 0)
+    const unidades = Utils.totalUnidades(leerCarrito())
     contadorCarrito.textContent = unidades
     contadorCarrito.hidden = unidades === 0
     obtenerDatos(db.from("pedidos").select("idpedido, estado").eq("idusuario", usuarioActual.id)
@@ -538,15 +458,7 @@ const actualizarResumenCuenta = () => {
 /* Al abrir la página: primero vemos si hay sesión, luego armamos el menú y mostramos Inicio */
 cargarUsuario().then(() => {
     dibujarMenu()
-    const inicial = porRuta(rutaActual())
-    cargarPagina(inicial && puedeVer(inicial) ? inicial : menuItems.find(i => i.etiqueta === "Inicio"))
-})
-
-/* Botones "atrás" y "adelante" del navegador */
-window.addEventListener("hashchange", () => {
-    if (rutaPropia) { rutaPropia = false; return }   /* el cambio lo hicimos nosotros */
-    const item = porRuta(rutaActual())
-    if (item && puedeVer(item)) cargarPagina(item)
+    irAPagina("Inicio")
 })
 
 class HeaderComponent extends HTMLElement { /*"HeaderComponent" es el nombre de la clase que define el componente personalizado. "extends HTMLElement" significa que este componente es un tipo especial de elemento HTML.*/
@@ -593,7 +505,7 @@ document.addEventListener("click", (event) => {
 /* ---------- Tarjeta de producto (la misma en Tienda e Inicio) ---------- */
 /* Devuelve el HTML de la tarjeta. El botón "Agregar" lleva data-id con el código del producto. */
 const tarjetaProducto = (item) => {
-    const precioFinal = item.preciorebajado ? item.preciorebajado : item.precio
+    const precioFinal = Utils.precioFinal(item)
     const descuento = item.preciorebajado ? Math.round((1 - item.preciorebajado / item.precio) * 100) : 0
     const agotado = item.stock === 0
     const favorito = esFavorito(item.idproducto)
@@ -738,17 +650,6 @@ const crearFormularioPago = (contenedor) => {
     ;[".campo-cvv", ".campo-celular", ".campo-codigo"].forEach(c =>
         campo(c).addEventListener("input", (e) => e.target.value = soloNumeros(e.target.value)))
 
-    /* Algoritmo de Luhn: el dígito de control que tienen todas las tarjetas reales */
-    const numeroValido = (numero) => {
-        let suma = 0
-        numero.split("").reverse().forEach((d, i) => {
-            let n = Number(d)
-            if (i % 2 === 1) { n *= 2; if (n > 9) n -= 9 }
-            suma += n
-        })
-        return numero.length >= 13 && suma % 10 === 0
-    }
-
     const marcar = (elemento, valido) => elemento.classList.toggle("is-invalid", !valido)
 
     const validar = () => {
@@ -759,7 +660,7 @@ const crearFormularioPago = (contenedor) => {
             const venceOk = mes >= 1 && mes <= 12 && anio >= 0 &&
                 new Date(2000 + anio, mes, 0) >= new Date(hoy.getFullYear(), hoy.getMonth(), 1)
             const checks = [
-                [campo(".campo-numero"), numeroValido(numero)],
+                [campo(".campo-numero"), Utils.tarjetaValida(numero)],
                 [campo(".campo-nombre"), campo(".campo-nombre").value.trim().length >= 3],
                 [campo(".campo-vence"), venceOk],
                 [campo(".campo-cvv"), /^\d{3,4}$/.test(campo(".campo-cvv").value)]
@@ -785,34 +686,22 @@ const agregarItemCarrito = (nuevoItem, cantidad) => {
         irAPagina("Ingresar")
         return
     }
-    const precioFinal = nuevoItem.preciorebajado ? nuevoItem.preciorebajado : nuevoItem.precio
-    const enCarrito = (leerCarrito().find(item => item.idproducto === nuevoItem.idproducto) || { cantidad: 0 }).cantidad
-    if (enCarrito + cantidad > nuevoItem.stock) { /*no se puede pedir más de lo que hay*/
+    const carrito = leerCarrito()  //productos guardados en sessionStorage; si todavía no hay ninguno, un array vacío
+    if (!Utils.puedeAgregar(carrito, nuevoItem.idproducto, cantidad, nuevoItem.stock)) { /*no se puede pedir más de lo que hay*/
         mostrarNotificacion(`Solo hay ${nuevoItem.stock} unidades de ${escaparHTML(nuevoItem.nombre)}`, "fa-circle-info")
         return
     }
-    
+
     const itemCarrito = {                   //esto es un objeto json
         idproducto: nuevoItem.idproducto,
         nombre: nuevoItem.nombre,
-        precio: precioFinal,
-        stock: nuevoItem.stock,             // para no pasar del stock en el carrito (la base también lo revisa)
-        cantidad: cantidad
-    }
-    const carrito = leerCarrito()  //productos guardados en sessionStorage; si todavía no hay ninguno, un array vacío
-    
-    const index = carrito.findIndex(item => item.idproducto === itemCarrito.idproducto) /*"carrito.findIndex()" busca el índice del primer elemento que cumpla la condición. La condición es que el idproducto del item en carrito sea igual al idproducto del itemCarrito que queremos agregar. Si no encuentra ningún elemento que cumpla la condición, devuelve -1.*/
-    if(index === -1){ /*index -1 significa que el producto todavía no está en el carrito: lo agregamos.*/
-        carrito.push(itemCarrito)
-    } else {          /*si ya existe, solo sumamos la cantidad nueva a la que ya tenía.*/
-        carrito[index].cantidad += itemCarrito.cantidad
+        precio: Utils.precioFinal(nuevoItem),
+        stock: nuevoItem.stock              // para no pasar del stock en el carrito (la base también lo revisa)
     }
 
-    guardarCarrito(carrito)
-    /*Piensa que sessionStorage es como una cajita de almacenamiento del navegador donde puedes guardar información mientras la pestaña/sesión está activa.
-    setItem() significa:"Guarda algo". Tiene esta estructura:sessionStorage.setItem("clave", "valor")
-    guardarCarrito() guarda JSON.stringify(carrito) usando la clave "carritocompras".
-    JSON.stringify() Convierte este objeto/array de JavaScript en un texto JSON*/
+    /* Utils.agregarAlCarrito agrega el producto o suma la cantidad si ya estaba,
+       sin modificar el carrito original. guardarCarrito() lo guarda en sessionStorage. */
+    guardarCarrito(Utils.agregarAlCarrito(carrito, itemCarrito, cantidad))
 
     mostrarNotificacion(`${escaparHTML(itemCarrito.nombre)} se agregó al carrito`)
-               }
+}
